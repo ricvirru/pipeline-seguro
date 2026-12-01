@@ -1,0 +1,114 @@
+name: DevSecOps pipeline
+
+# Pipeline de la demo: cada job es un control de seguridad distinto.
+# Con la app vulnerable (carpeta app/) los 4 jobs fallan; con la version corregida pasan.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: app
+  IMAGE: demo-app:${{ github.sha }}
+  # Trivy: version fijada. El 19/03/2026 se publico un Trivy v0.69.4 malicioso (ver diapositiva de supply chain);
+  # v0.69.3 es la ultima version que el aviso de Aqua Security indica como segura.
+  # Actualiza a una version posterior solo despues de verificarla.
+  TRIVY_VERSION: v0.69.3
+
+# Todas las acciones de terceros estan fijadas por SHA completo (no por tag) -- ver README, seccion "Supply chain".
+jobs:
+  secrets:
+    name: "1 - Secretos (Gitleaks)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Nota: gitleaks-action es gratis en cuentas personales; en organizaciones requiere GITLEAKS_LICENSE.
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sast:
+    name: "2 - SAST (Semgrep)"
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.186.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # --error => el job falla si hay hallazgos. Los paquetes p/... vienen del registry de Semgrep.
+      - name: Analisis estatico del codigo
+        run: |
+          semgrep scan \
+            --config p/python --config p/flask --config p/owasp-top-ten \
+            --metrics=off --error "$APP_DIR"
+
+  sca-image:
+    name: "3 - Dependencias, imagen y Dockerfile (Trivy)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: SCA - dependencias (requirements.txt)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: ${{ env.APP_DIR }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Dockerfile - malas configuraciones
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: ${{ env.APP_DIR }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Build de la imagen
+        run: docker build -t "$IMAGE" "$APP_DIR"
+
+      - name: Imagen - CVEs del sistema operativo y de las librerias
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.IMAGE }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  dast:
+    name: "4 - DAST (OWASP ZAP baseline)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Levantar la app (entorno de prueba efimero)
+        run: |
+          docker build -t "$IMAGE" "$APP_DIR"
+          docker run -d --name app -p 5000:5000 "$IMAGE"
+          for i in $(seq 1 30); do curl -fs http://localhost:5000/ >/dev/null && break; sleep 2; done
+
+      # ZAP baseline = escaneo pasivo (no ataca): revisa cabeceras, cookies, fugas de informacion.
+      # El archivo zap-rules.tsv convierte en FAIL las cabeceras de seguridad faltantes.
+      - name: ZAP baseline contra la app en ejecucion
+        run: |
+          chmod -R a+w "$GITHUB_WORKSPACE"
+          docker run --rm --network host -v "$GITHUB_WORKSPACE":/zap/wrk/:rw \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:5000 -c zap-rules.tsv -r zap-report.html -I
+
+      - name: Guardar el reporte de ZAP
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-report
+          path: zap-report.html

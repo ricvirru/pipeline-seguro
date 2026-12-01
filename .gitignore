@@ -1,0 +1,4 @@
+# La version corregida NO se sube en el primer push: se copia sobre app/ en el "commit de arreglo".
+/solucion/
+__pycache__/
+*.pyc

@@ -1,0 +1,28 @@
+# Reglas locales minimas para la demo OFFLINE (sin acceso al registry de Semgrep).
+# En el pipeline real se usan los paquetes del registry: p/python, p/flask, p/owasp-top-ten.
+rules:
+  - id: demo-sql-concat
+    message: Consulta SQL armada por concatenacion con datos del usuario (posible SQL injection)
+    severity: ERROR
+    languages: [python]
+    pattern: $CONN.execute("..." + $X + "...")
+  - id: demo-shell-true
+    message: subprocess con shell=True (posible command injection)
+    severity: ERROR
+    languages: [python]
+    pattern: subprocess.run(..., shell=True, ...)
+  - id: demo-md5
+    message: MD5 no es apto para contrasenas
+    severity: WARNING
+    languages: [python]
+    pattern: hashlib.md5(...)
+  - id: demo-flask-debug
+    message: Flask con debug=True expone el depurador de Werkzeug
+    severity: ERROR
+    languages: [python]
+    pattern: $APP.run(..., debug=True, ...)
+  - id: demo-xss-concat
+    message: HTML armado por concatenacion con datos del usuario (posible XSS reflejado)
+    severity: ERROR
+    languages: [python]
+    pattern: return "..." + $X + "..."
