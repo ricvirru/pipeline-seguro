@@ -1,10 +1,13 @@
 # App Flask INTENCIONALMENTE VULNERABLE -- solo para la demo de la clase.
 # Cada bloque marcado con [VULN-N] es un hallazgo que algun escaner va a detectar.
 import hashlib
+import os
+import re
 import sqlite3
 import subprocess
 
 from flask import Flask, request
+from markupsafe import escape
 
 app = Flask(__name__)
 
