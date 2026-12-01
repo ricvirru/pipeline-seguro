@@ -8,9 +8,9 @@ from flask import Flask, request
 
 app = Flask(__name__)
 
-# [VULN-1] Secreto hardcodeado en el codigo (Gitleaks + SAST)
-API_KEY = "9f8b2c7d1e4a6b3c5d0e8f7a2b1c4d6e"
-DB_PASSWORD = "Sup3rS3cret!2024"
+# [FIX-1] Los secretos vienen del entorno (en la nube: Secrets Manager / Key Vault), nunca del codigo
+API_KEY = os.environ.get("API_KEY", "")
+DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
 
 
 def get_db():
