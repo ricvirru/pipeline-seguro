@@ -66,7 +66,3 @@ def hash_password(password):
     salt = os.urandom(16)
     return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
-
-if __name__ == "__main__":
-    # [VULN-6] debug=True expone el depurador de Werkzeug (SAST + riesgo real de RCE)
-    app.run(host="0.0.0.0", port=5000, debug=True)
