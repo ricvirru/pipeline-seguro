@@ -12,6 +12,7 @@ app = Flask(__name__)
 API_KEY = os.environ.get("API_KEY", "")
 DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
 
+HOST_RE = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
 
 def get_db():
     conn = sqlite3.connect(":memory:")
@@ -19,6 +20,15 @@ def get_db():
     conn.execute("INSERT INTO users VALUES (1, 'ana', 'admin'), (2, 'beto', 'user')")
     return conn
 
+@app.after_request
+def security_headers(resp):
+    # [FIX-7] Cabeceras que el escaner DAST (ZAP) espera encontrar
+    resp.headers["Content-Security-Policy"] = "default-src 'self'"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    resp.headers["Permissions-Policy"] = "geolocation=()"
+    return resp
 
 @app.route("/")
 def index():
@@ -28,30 +38,33 @@ def index():
 @app.route("/hello")
 def hello():
     name = request.args.get("name", "mundo")
-    # [VULN-2] XSS reflejado: la entrada del usuario se devuelve sin escapar (SAST + DAST activo)
-    return "<h1>Hola " + name + "</h1>"
+    # [FIX-2] La entrada se escapa antes de devolverla
+    return f"<h1>Hola {escape(name)}</h1>"
 
 
 @app.route("/user")
 def user():
     name = request.args.get("name", "")
     conn = get_db()
-    # [VULN-3] SQL injection: consulta armada por concatenacion (SAST + DAST activo)
-    rows = conn.execute("SELECT id, name, role FROM users WHERE name = '" + name + "'").fetchall()
+    # [FIX-3] Consulta parametrizada
+    rows = conn.execute("SELECT id, name, role FROM users WHERE name = ?", (name,)).fetchall()
     return {"users": rows}
 
 
 @app.route("/ping")
 def ping():
     host = request.args.get("host", "127.0.0.1")
-    # [VULN-4] Command injection: shell=True con entrada del usuario (SAST)
-    out = subprocess.run("ping -c 1 " + host, shell=True, capture_output=True, text=True)
+    if not HOST_RE.match(host):
+        return "host invalido", 400
+    # [FIX-4] Sin shell, argumentos como lista y entrada validada
+    out = subprocess.run(["ping", "-c", "1", host], capture_output=True, text=True, check=False)
     return out.stdout
 
 
 def hash_password(password):
-    # [VULN-5] Hash debil (MD5) para contrasenas (SAST)
-    return hashlib.md5(password.encode()).hexdigest()
+    # [FIX-5] scrypt (KDF pensado para contrasenas) con sal aleatoria
+    salt = os.urandom(16)
+    return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 if __name__ == "__main__":
